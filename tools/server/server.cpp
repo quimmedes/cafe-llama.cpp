@@ -308,6 +308,10 @@ static bool server_setup_features(
         }
         ctx_http.get ("/tools",           ex_wrapper(tools.handle_get));
         ctx_http.post("/tools",           ex_wrapper(tools.handle_post));
+        ctx_http.get ("/tools/tasks/events", ex_wrapper(tools.handle_tasks_events));
+        ctx_http.get ("/tools/tasks/output", ex_wrapper(tools.handle_tasks_output));
+        ctx_http.post("/tools/tasks",        ex_wrapper(tools.handle_tasks_create));
+        ctx_http.del ("/tools/tasks",        ex_wrapper(tools.handle_tasks_stop));
         if (!params.server_tools.empty()) {
             warn_names.push_back("server tools (experimental)");
         }
@@ -320,6 +324,10 @@ static bool server_setup_features(
     } else {
         ctx_http.get ("/tools",           ex_wrapper(res_403));
         ctx_http.post("/tools",           ex_wrapper(res_403));
+        ctx_http.get ("/tools/tasks/events", ex_wrapper(res_403));
+        ctx_http.get ("/tools/tasks/output", ex_wrapper(res_403));
+        ctx_http.post("/tools/tasks",        ex_wrapper(res_403));
+        ctx_http.del ("/tools/tasks",        ex_wrapper(res_403));
     }
 
     if (!warn_names.empty()) {
@@ -344,7 +352,7 @@ static void server_install_signal_handlers() {
     sigaction(SIGTERM, &sigint_action, NULL);
 #elif defined (_WIN32)
     auto console_ctrl_handler = +[](DWORD ctrl_type) -> BOOL {
-        return (ctrl_type == CTRL_C_EVENT) ? (signal_handler(SIGINT), true) : false;
+        return (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT) ? (signal_handler(SIGINT), true) : false;
     };
     SetConsoleCtrlHandler(reinterpret_cast<PHANDLER_ROUTINE>(console_ctrl_handler), true);
 #endif

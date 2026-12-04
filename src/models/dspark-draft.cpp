@@ -77,7 +77,7 @@ void llama_model_dspark::load_arch_tensors(llama_model_loader & ml) {
     if (params.dspark_head_source) {
         const auto & source = *params.dspark_head_source;
         if (!source.output || source.output->ne[0] != n_embd || source.output->ne[1] != n_vocab_dspark ||
-            !source.output->buffer || source.output_s || source.output_in_s) {
+            !source.output->buffer || source.w_scales.get(source.output) || source.w_scales.get_input(source.output)) {
             throw std::runtime_error("DSpark shared head requires a loaded, dimension-matched, unscaled target head");
         }
         // Account for the local tensor without allocating or reading its weights.
@@ -377,7 +377,7 @@ llama_model_dspark::graph::graph(const llama_model & model, const llm_graph_para
         // mask built here is fully open (no hybrid causal/bidirectional
         // complexity -- same masking style as build_attn_inp_no_cache() with
         // causal_attn=false, just backed by a real growing cache instead).
-        cur = build_attn(inp_attn, model.layers[il].wo, model.layers[il].wo_b, model.layers[il].wo_s, Qcur, Kcur, Vcur,
+        cur = build_attn(inp_attn, model.layers[il].wo, model.layers[il].wo_b, Qcur, Kcur, Vcur,
                          nullptr, nullptr, nullptr, kq_scale, il);
         cb(cur, "dspark_attn_out_full", il);
 
@@ -400,9 +400,9 @@ llama_model_dspark::graph::graph(const llama_model & model, const llm_graph_para
         cur = build_norm(cur, model.layers[il].ffn_norm, nullptr, LLM_NORM_RMS, il);
         cb(cur, "ffn_norm", il);
 
-        cur = build_ffn(cur, model.layers[il].ffn_up, nullptr, model.layers[il].ffn_up_s, model.layers[il].ffn_gate,
-                        nullptr, model.layers[il].ffn_gate_s, model.layers[il].ffn_down, nullptr,
-                        model.layers[il].ffn_down_s, nullptr, LLM_FFN_SILU, LLM_FFN_PAR, il);
+        cur = build_ffn(cur, model.layers[il].ffn_up, nullptr, model.layers[il].ffn_gate,
+                        nullptr, model.layers[il].ffn_down, nullptr,
+                        nullptr, LLM_FFN_SILU, LLM_FFN_PAR, il);
         cb(cur, "ffn_out", il);
 
         cur = ggml_add(ctx0, cur, ffn_inp);
@@ -439,7 +439,7 @@ llama_model_dspark::graph::graph(const llama_model & model, const llm_graph_para
         if (top_k > 0 && model.hdmd.rot.count(model.output)) {
             throw std::runtime_error("DSpark restricted head does not support folded output weights");
         }
-        if (top_k > 0 && (model.output_s || (loras && !loras->empty()))) {
+        if (top_k > 0 && (get_weight_scale(model.output) || (loras && !loras->empty()))) {
             throw std::runtime_error("DSpark candidate heads do not support output scales or LoRA adapters");
         }
         if (top_k > 0) {
@@ -451,7 +451,7 @@ llama_model_dspark::graph::graph(const llama_model & model, const llm_graph_para
         ggml_tensor * base_block      = nullptr;
         ggml_tensor * candidate_block = nullptr;
         if (top_k > 0) {
-            base_block      = build_lora_mm(model.output, trunk, model.output_s);
+            base_block      = build_lora_mm(model.output, trunk);
             candidate_block = ggml_top_k(ctx0, ggml_add(ctx0, base_block, markov_block), top_k);
             cb(candidate_block, "dspark_candidates", -1);
         }
@@ -495,7 +495,7 @@ llama_model_dspark::graph::graph(const llama_model & model, const llm_graph_para
                 head       = ggml_get_rows(ctx0, model.output, candidates);
             }
             auto logits = candidate_block ? ggml_mul_mat(ctx0, head, corrected) :
-                                            build_lora_mm(model.output, corrected, model.output_s);
+                                            build_lora_mm(model.output, corrected);
             cb(logits, "dspark_corr_head", slot);
             ggml_tensor * markov;
             if (markov_block) {
@@ -564,7 +564,7 @@ llama_model_dspark::graph::graph(const llama_model & model, const llm_graph_para
         }
         cur = chain;
     } else {
-        cur = build_lora_mm(model.output, cur, model.output_s);
+        cur = build_lora_mm(model.output, cur);
     }
     cb(cur, "result_output", -1);
     res->t_logits = cur;

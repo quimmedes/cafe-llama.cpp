@@ -11,7 +11,6 @@
  */
 
 import {
-	type ContentPart,
 	createHarness,
 	type InferenceClient,
 	type InferenceEvent,
@@ -21,7 +20,7 @@ import {
 	type ToolContext,
 	type ToolResult
 } from '@ggml-org/llama-harness';
-import { DEFAULT_AGENTIC_CONFIG, NEWLINE } from '#lib/constants/index.ts';
+import { DEFAULT_AGENTIC_CONFIG, NEWLINE, SETTINGS_KEYS } from '#lib/constants/index.ts';
 import {
 	AUDIO_MIME_TO_EXTENSION,
 	DATA_URI_BASE64_REGEX,
@@ -34,7 +33,6 @@ import {
 import { BuiltInTool, ToolPermissionDecision, ToolSource } from '#lib/enums/index.ts';
 import {
 	AttachmentType,
-	ContentPartType,
 	HarnessEventType,
 	InferenceEventType,
 	MessageRole,
@@ -48,6 +46,7 @@ import { SearchChatsService } from '#lib/services/search-chats.service.ts';
 import { ToolsService } from '#lib/services/tools.service.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { AgenticGates } from '#lib/stores/agentic/gates.svelte.ts';
+import { backgroundTasksStore } from '#lib/stores/background-tasks.svelte.ts';
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
 import { mcpStore } from '#lib/stores/mcp/index.svelte.ts';
 import { modelsStore } from '#lib/stores/models/index.svelte.ts';
@@ -63,11 +62,7 @@ import type {
 } from '#lib/types/agentic.js';
 import type { ApiChatMessageData } from '#lib/types/api.js';
 import type { ChatMessagePromptProgress, ChatMessageTimings } from '#lib/types/chat.js';
-import type {
-	DatabaseMessageExtra,
-	DatabaseMessageExtraAudioFile,
-	DatabaseMessageExtraImageFile
-} from '#lib/types/database.js';
+import type { DatabaseMessageExtra } from '#lib/types/database.js';
 import type {
 	AgenticConfig,
 	AgenticFlowParams,
@@ -82,10 +77,10 @@ import { createAsyncQueue } from '#lib/utils/async-queue.ts';
 import {
 	executeBrowserInfoTool,
 	executeGetDatetimeTool,
-	getAudioInputFormat,
 	isAbortError,
 	throwIfAborted
 } from '#lib/utils/index.ts';
+import { toolResultMediaParts } from '#lib/utils/media-content-parts.ts';
 import { SvelteMap } from 'svelte/reactivity';
 
 function createDefaultSession(): AgenticSession {
@@ -99,6 +94,7 @@ function createDefaultSession(): AgenticSession {
 		pendingPermissionRequest: null,
 		startedAt: null,
 		streamingToolCall: null,
+		toolCallStartedAt: {},
 		totalToolCalls: 0
 	};
 }
@@ -135,7 +131,8 @@ function toAgenticMessages(messages: ApiChatMessageData[]): AgenticMessage[] {
 
 		if (message.role === MessageRole.TOOL && message.tool_call_id) {
 			return {
-				content: typeof message.content === 'string' ? message.content : '',
+				// a stored tool result can hold media parts after its text
+				content: message.content,
 				role: MessageRole.TOOL,
 				tool_call_id: message.tool_call_id
 			} satisfies AgenticMessage;
@@ -287,6 +284,11 @@ class AgenticStore {
 		return this.sessions.get(conversationId)?.streamingToolCall ?? null;
 	}
 
+	/** When a call of the running flow started (ms since epoch), or null when it has not. */
+	getToolCallStartedAt(conversationId: string, toolCallId: string): number | null {
+		return this.sessions.get(conversationId)?.toolCallStartedAt[toolCallId] ?? null;
+	}
+
 	getTotalToolCalls(conversationId: string): number {
 		return this.sessions.get(conversationId)?.totalToolCalls ?? 0;
 	}
@@ -374,6 +376,7 @@ class AgenticStore {
 			lastError: null,
 			liveLlm: null,
 			startedAt: Date.now(),
+			toolCallStartedAt: {},
 			totalToolCalls: 0
 		});
 
@@ -403,7 +406,8 @@ class AgenticStore {
 				flowRootMessageId: null,
 				isRunning: false,
 				liveLlm: null,
-				startedAt: null
+				startedAt: null,
+				toolCallStartedAt: {}
 			});
 
 			if (hasMcpServers) {
@@ -422,45 +426,6 @@ class AgenticStore {
 			: (IMAGE_MIME_TO_EXTENSION[mimeType] ?? DEFAULT_IMAGE_EXTENSION);
 
 		return `${MCP_ATTACHMENT_NAME_PREFIX}-${Date.now()}-${index}.${extension}`;
-	}
-
-	/**
-	 * The media of a tool result as content parts, only what the model can read.
-	 */
-	private buildContentParts(
-		attachments: DatabaseMessageExtra[],
-		effectiveModel: string
-	): ContentPart[] {
-		const contentParts: ContentPart[] = [];
-
-		for (const attachment of attachments) {
-			if (attachment.type === AttachmentType.AUDIO) {
-				if (modelsStore.props.modelSupportsAudio(effectiveModel)) {
-					contentParts.push({
-						input_audio: {
-							data: (attachment as DatabaseMessageExtraAudioFile).base64Data,
-							format: getAudioInputFormat((attachment as DatabaseMessageExtraAudioFile).mimeType)
-						},
-						type: ContentPartType.INPUT_AUDIO
-					});
-				}
-			} else if (attachment.type === AttachmentType.IMAGE) {
-				if (modelsStore.props.modelSupportsVision(effectiveModel)) {
-					contentParts.push({
-						image_url: {
-							url: (attachment as DatabaseMessageExtraImageFile).base64Url
-						},
-						type: ContentPartType.IMAGE_URL
-					});
-				} else {
-					console.info(
-						`[AgenticStore] Skipping image attachment (model "${effectiveModel}" does not support vision)`
-					);
-				}
-			}
-		}
-
-		return contentParts;
 	}
 
 	/**
@@ -494,21 +459,39 @@ class AgenticStore {
 			let accumulated = '';
 			let isError = false;
 
-			for await (const ev of ToolsService.streamTool(toolName, args, signal, cwd)) {
-				if (ev.chunk !== null) {
-					accumulated += ev.chunk;
-					context.update(accumulated);
-				}
-
-				if (ev.done) {
-					if (ev.error) {
-						accumulated = accumulated ? `${accumulated}\nError: ${ev.error}` : `Error: ${ev.error}`;
-						context.update(accumulated);
-						isError = true;
+			// the command can move to the background from its row while it runs, as a task of
+			// this conversation
+			try {
+				for await (const ev of ToolsService.streamTool(
+					toolName,
+					args,
+					signal,
+					cwd,
+					conversationId
+				)) {
+					if (ev.execId !== undefined) {
+						backgroundTasksStore.attach(conversationId, toolCall.id, ev.execId);
 					}
 
-					break;
+					if (ev.chunk !== null) {
+						accumulated += ev.chunk;
+						context.update(accumulated);
+					}
+
+					if (ev.done) {
+						if (ev.error) {
+							accumulated = accumulated
+								? `${accumulated}\nError: ${ev.error}`
+								: `Error: ${ev.error}`;
+							context.update(accumulated);
+							isError = true;
+						}
+
+						break;
+					}
 				}
+			} finally {
+				backgroundTasksStore.forget(toolCall.id);
 			}
 
 			return { content: accumulated, isError };
@@ -518,7 +501,7 @@ class AgenticStore {
 			const args = this.parseToolArguments(toolCall.function.arguments);
 			const cwd = conversationsStore.activeConversation?.cwd;
 
-			return ToolsService.executeTool(toolName, args, signal, cwd);
+			return ToolsService.executeTool(toolName, args, signal, cwd, conversationId);
 		}
 
 		if (toolSource === ToolSource.BROWSER) {
@@ -574,7 +557,6 @@ class AgenticStore {
 			createAssistantMessage,
 			createToolResultMessage,
 			onAssistantTurnComplete,
-			onAttachments,
 			onChunk,
 			onCompletionId,
 			onFlowComplete,
@@ -696,6 +678,16 @@ class AgenticStore {
 
 					break;
 
+				case HarnessEventType.TOOL_CALL: {
+					const started = this.sessions.get(conversationId)?.toolCallStartedAt ?? {};
+
+					this.updateSession(conversationId, {
+						toolCallStartedAt: { ...started, [event.toolCall.id]: Date.now() }
+					});
+
+					break;
+				}
+
 				case HarnessEventType.TOOL_UPDATE: {
 					if (!createToolResultMessage || !updateToolResultMessage) break;
 
@@ -727,22 +719,15 @@ class AgenticStore {
 					const extras = attachments.length > 0 ? attachments : undefined;
 					const streamed = streamedResults.get(event.toolCall.id);
 
-					let toolResultMessageId: string | undefined;
-
 					if (streamed) {
-						toolResultMessageId = streamed.messageId;
-
 						// the message already shows the streamed output: rewrite it only when the result differs
 						if (extras || content !== streamed.content) {
 							await updateToolResultMessage?.(streamed.messageId, content, extras);
 						}
 					} else if (createToolResultMessage) {
-						toolResultMessageId = (
-							await createToolResultMessage(event.toolCall.id, content, extras)
-						).id;
+						// the extras go in with the message: appending them again would show each image twice
+						await createToolResultMessage(event.toolCall.id, content, extras);
 					}
-
-					if (extras && toolResultMessageId) onAttachments?.(toolResultMessageId, extras);
 
 					break;
 				}
@@ -832,7 +817,14 @@ class AgenticStore {
 			details: attachments,
 			durationMs,
 			isError: execution.isError,
-			parts: this.buildContentParts(attachments, effectiveModel)
+			parts: await toolResultMediaParts(
+				attachments,
+				{
+					audio: modelsStore.props.modelSupportsAudio(effectiveModel),
+					vision: modelsStore.props.modelSupportsVision(effectiveModel)
+				},
+				settingsStore.getConfig(SETTINGS_KEYS.MAX_IMAGE_RESOLUTION)
+			)
 		};
 	}
 

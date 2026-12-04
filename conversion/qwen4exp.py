@@ -14,7 +14,9 @@ from .qwen import _LinearAttentionVReorderBase, _Qwen35MRopeMixin
 from .qwen3vl import Qwen3VLVisionModel
 
 
-@ModelBase.register("Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLM")
+@ModelBase.register("Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLM",
+                    "Qwen4MoeForConditionalGeneration", "Qwen4MoeForCausalLM",
+                    "Qwen4ForConditionalGeneration", "Qwen4ForCausalLM")
 @ModelBase.example("unsloth/Qwen3.8-Flash-Next")
 class Qwen4ExpTextModel(_Qwen35MRopeMixin, _LinearAttentionVReorderBase):
     """Qwen3.8-Flash-Next.
@@ -53,6 +55,35 @@ class Qwen4ExpTextModel(_Qwen35MRopeMixin, _LinearAttentionVReorderBase):
     # _QwenMtpMixin renames mtp.layers.0.* to the trailing block index, so the head reuses the
     # existing qwen4exp mappings; only the two pieces below differ.
     _MTP_MIXER_PREFIX = "mtp.hyper_connection_mixer."
+
+    def set_vocab(self):
+        # no tokenizer.json at the root: load the one in tokenizer-compat/
+        compat = self.dir_model / "tokenizer-compat"
+        if (self.dir_model / "tokenizer.json").is_file() or not (compat / "tokenizer.json").is_file():
+            super().set_vocab()
+            return
+        dir_model = self.dir_model
+        self.dir_model = compat
+        try:
+            super().set_vocab()
+        finally:
+            self.dir_model = dir_model
+
+    def get_vocab_base_pre(self, tokenizer) -> str:
+        res = super().get_vocab_base_pre(tokenizer)
+        # Qwen4 hashes like Qwen3.5 but is tiktoken-encoded (ignore_merges)
+        tokenizer_json = self.dir_model / "tokenizer.json"
+        if res == "qwen35" and tokenizer_json.is_file():
+            with open(tokenizer_json, encoding="utf-8") as f:
+                if json.load(f).get("model", {}).get("ignore_merges"):
+                    res = "qwen4"
+        return res
+
+    def _has_fp8_source_scale(self, name: str) -> bool:
+        if ".ngram_embedding.shard_" in name:
+            prefix = name.split(".ngram_embedding.shard_")[0]
+            return prefix + ".ngram_embedding.weight_scale" in self.model_tensors or self._ple_scale is not None
+        return super()._has_fp8_source_scale(name)
 
     @classmethod
     def filter_tensors(cls, item):
@@ -116,14 +147,14 @@ class Qwen4ExpTextModel(_Qwen35MRopeMixin, _LinearAttentionVReorderBase):
         ratio = hp["indexer_compress_ratio"]
         layer_types = hp["layer_types"]
         self.gguf_writer.add_attention_compress_ratios(
-            [ratio if i < len(layer_types) and layer_types[i] == "full_attention" else 0 for i in range(self.block_count)]
+            [0 if i >= len(layer_types) or layer_types[i] == "linear_attention" else ratio for i in range(self.block_count)]
         )
 
         if self.mtp_only:
             return
 
         # ple_layer_ids is 1-based in the HF config; empty means no n-gram table,
-        ple_layers = [i - 1 for i in hp["ple_layer_ids"]]
+        ple_layers = [i - 1 for i in hp.get("ple_layer_ids") or []]
         if not ple_layers:
             return
         self.gguf_writer.add_ple_layers(ple_layers)
@@ -321,7 +352,7 @@ class Qwen4ExpTextModel(_Qwen35MRopeMixin, _LinearAttentionVReorderBase):
                 self._ple_path.unlink()
 
 
-@ModelBase.register("Qwen4ExpForConditionalGeneration")
+@ModelBase.register("Qwen4ExpForConditionalGeneration", "Qwen4MoeForConditionalGeneration", "Qwen4ForConditionalGeneration")
 @ModelBase.example("unsloth/Qwen3.8-Flash-Next")
 class Qwen4ExpVisionModel(Qwen3VLVisionModel):
     """The vision tower is an unmodified Qwen3-VL ViT."""

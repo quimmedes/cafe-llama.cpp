@@ -3,7 +3,7 @@
  * definitions across the codebase.
  */
 
-import { APP_NAME } from './app.constants';
+import { APP_NAME } from './app.constants.ts';
 
 export const MEDIA_QUERIES = {
 	COARSE_POINTER: '(pointer: coarse)',
@@ -11,6 +11,12 @@ export const MEDIA_QUERIES = {
 	PREFERS_DARK: '(prefers-color-scheme: dark)',
 	PREFERS_LIGHT: '(prefers-color-scheme: light)'
 } as const;
+
+/**
+ * SvelteKit's link option that replaces the current history entry instead of adding one. It is
+ * read from the clicked link and its ancestors, so setting it on <body> covers every link.
+ */
+export const REPLACE_HISTORY_LINK_ATTRIBUTE = 'data-sveltekit-replacestate';
 
 export const THEME_COLORS = {
 	ACCENT_BLUE: '#2563eb',

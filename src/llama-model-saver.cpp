@@ -10,9 +10,12 @@
 #include "llama-model.h"
 #include "llama-vocab.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 llama_model_saver::llama_model_saver(const struct llama_model * model) :
         gguf_ctx(gguf_init_empty()), gguf_ctx_owned(true), model(model), llm_kv(model->arch) {
@@ -198,6 +201,9 @@ void llama_model_saver::add_kv_from_model() {
     if (hparams.n_vocab_unpadded > 0) {
         add_kv(LLM_KV_VOCAB_SIZE_UNPADDED,           hparams.n_vocab_unpadded);
     }
+    if (hparams.n_vocab_out_impl > 0) {
+        add_kv(LLM_KV_VOCAB_SIZE_OUT,                hparams.n_vocab_out_impl);
+    }
     add_kv(LLM_KV_CONTEXT_LENGTH,                    hparams.n_ctx_train);
     add_kv(LLM_KV_EMBEDDING_LENGTH,                  hparams.n_embd);
     if (hparams.n_embd_out_impl > 0) {
@@ -281,6 +287,7 @@ void llama_model_saver::add_kv_from_model() {
     add_kv(LLM_KV_ATTENTION_LAYERNORM_EPS,           hparams.f_norm_eps);
     add_kv(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS,       hparams.f_norm_rms_eps);
     add_kv(LLM_KV_POST_NORM_EPS,                     hparams.f_post_norm_eps);
+    add_kv(LLM_KV_ATTENTION_LATENT_NORM_RMS_EPS,     hparams.f_norm_rms_eps_latent);
     add_kv(LLM_KV_ATTENTION_GROUPNORM_EPS,           hparams.f_norm_group_eps);
     add_kv(LLM_KV_ATTENTION_GROUPNORM_GROUPS,        hparams.n_norm_groups);
     add_kv(LLM_KV_ATTENTION_VALUE_EXPERT_COUNT,      hparams.n_value_expert);
@@ -383,6 +390,11 @@ void llama_model_saver::add_kv_from_model() {
         }
     }
 
+    if (model->arch == LLM_ARCH_HY_V4_FLASH && hparams.ple_n_heads > 0) {
+        add_kv(LLM_KV_ENGRAM_PAD_TOKEN_ID, hparams.engram_pad_id);
+        add_kv(LLM_KV_ENGRAM_TOKEN_MAP,    model->engram_token_map);
+    }
+
     // the PLE group only means anything whole: write all of it or none
     if (hparams.ple_n_heads > 0) {
         std::vector<uint32_t> ple_layers;
@@ -397,9 +409,13 @@ void llama_model_saver::add_kv_from_model() {
         add_kv(LLM_KV_PLE_CONV_KERNEL,       hparams.ple_conv_kernel);
         add_kv(LLM_KV_PLE_EOS_TOKEN_ID,      hparams.ple_eos_token_id);
         add_kv(LLM_KV_EMBEDDING_LENGTH_PER_LAYER, hparams.ple_head_dim);
-        add_kv(LLM_KV_PLE_LAYER_MULTIPLIERS, std::vector<uint64_t>(
-                hparams.ple_layer_multipliers.begin(),
-                hparams.ple_layer_multipliers.begin() + hparams.ple_n_modules*hparams.ple_ngram_size));
+        if (model->arch == LLM_ARCH_HY_V4_FLASH) {
+            add_kv(LLM_KV_PLE_LAYER_MULTIPLIERS, model->engram_multipliers);
+        } else {
+            add_kv(LLM_KV_PLE_LAYER_MULTIPLIERS, std::vector<uint64_t>(
+                    hparams.ple_layer_multipliers.begin(),
+                    hparams.ple_layer_multipliers.begin() + hparams.ple_n_modules*hparams.ple_ngram_size));
+        }
         add_kv(LLM_KV_PLE_HEAD_OFFSETS,      std::vector<uint64_t>(
                 hparams.ple_head_offsets.begin(),
                 hparams.ple_head_offsets.begin() + hparams.ple_n_modules*hparams.ple_n_heads));
@@ -497,10 +513,11 @@ void llama_model_saver::add_kv_from_model() {
 
     add_kv(LLM_KV_SHORTCONV_L_CACHE,                 hparams.n_shortconv_l_cache);
 
-    add_kv(LLM_KV_XIELU_ALPHA_N,                     hparams.xielu_alpha_n);
-    add_kv(LLM_KV_XIELU_ALPHA_P,                     hparams.xielu_alpha_p);
-    add_kv(LLM_KV_XIELU_BETA,                        hparams.xielu_beta);
-    add_kv(LLM_KV_XIELU_EPS,                         hparams.xielu_eps);
+    const bool xielu_per_layer = model->arch == LLM_ARCH_APERTUS;
+    add_kv(LLM_KV_XIELU_ALPHA_N,                     hparams.xielu_alpha_n, xielu_per_layer);
+    add_kv(LLM_KV_XIELU_ALPHA_P,                     hparams.xielu_alpha_p, xielu_per_layer);
+    add_kv(LLM_KV_XIELU_BETA,                        hparams.xielu_beta,    xielu_per_layer);
+    add_kv(LLM_KV_XIELU_EPS,                         hparams.xielu_eps,     xielu_per_layer);
 
     add_kv(LLM_KV_ATTN_RES_BLOCK_SIZE,               hparams.attn_res_block_size);
     add_kv(LLM_KV_ACTIVATION_SITU_BETA,              hparams.situ_beta);
@@ -531,8 +548,6 @@ void llama_model_saver::add_tensors_from_model() {
     add_tensor(model->output);
     add_tensor(model->output_b);
     add_tensor(model->output_norm_enc);
-    add_tensor(model->output_s);
-    add_tensor(model->output_in_s);
     add_tensor(model->output_res_score);
     add_tensor(model->output_res_query);
     add_tensor(model->nextn_proj_pre);
@@ -595,6 +610,21 @@ void llama_model_saver::add_tensors_from_model() {
             }
             add_tensor(tensor);
         }
+    }
+
+    std::vector<const struct ggml_tensor *> scales;
+    for (const auto * map : { &model->w_scales.scale, &model->w_scales.input_scale }) {
+        for (const auto & [_, s] : *map) {
+            if (seen.insert(s).second) {
+                scales.push_back(s);
+            }
+        }
+    }
+    std::sort(scales.begin(), scales.end(), [](const ggml_tensor * a, const ggml_tensor * b) {
+        return strcmp(a->name, b->name) < 0;
+    });
+    for (const auto * s : scales) {
+        add_tensor(s);
     }
 }
 

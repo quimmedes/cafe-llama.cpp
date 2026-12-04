@@ -121,23 +121,6 @@ inline T erf_approx(T x) {
     return sign_x * y;
 }
 
-template<typename T> T elu_approx(T x);
-
-template<> inline float elu_approx<float>(float x) {
-    return (x > 0.f) ? x : (exp(x) - 1);
-}
-
-template<> inline float4 elu_approx<float4>(float4 x) {
-    float4 res;
-
-    res[0] = (x[0] > 0.0f) ? x[0] : (exp(x[0]) - 1.0f);
-    res[1] = (x[1] > 0.0f) ? x[1] : (exp(x[1]) - 1.0f);
-    res[2] = (x[2] > 0.0f) ? x[2] : (exp(x[2]) - 1.0f);
-    res[3] = (x[3] > 0.0f) ? x[3] : (exp(x[3]) - 1.0f);
-
-    return res;
-}
-
 constexpr constant static float d_turbo_centroids_4bit_fattn[16] = {
     -0.241556f, -0.182907f, -0.143047f, -0.111065f,
     -0.083317f, -0.058069f, -0.034311f, -0.011353f,
@@ -252,6 +235,7 @@ static inline uchar turbo_find_nearest_4bit(float val) {
         }
     }
 }
+
 template <typename T> struct value_type;
 template <> struct value_type<float4x4> { typedef float type; };
 template <> struct value_type<half4x4>  { typedef half  type; };

@@ -974,7 +974,7 @@ static __global__ void md_cpu_merge_kernel(const md_mailbox * __restrict__ mb, c
 }
 
 bool ggml_cuda_moe_direct_mul_mat_id(ggml_backend_cuda_context & ctx, const ggml_tensor * mm, const ggml_tensor * gate_src0, ggml_tensor * out,
-        void (*mul_mat_id)(ggml_backend_cuda_context & ctx, ggml_tensor * dst)) {
+        bool (*mul_mat_id)(ggml_backend_cuda_context & ctx, ggml_tensor * dst)) {
     ggml_cuda_moe_direct_ctx * mdp = ctx.moe_direct;
     if (!mdp) {
         return false;
@@ -1016,7 +1016,7 @@ bool ggml_cuda_moe_direct_mul_mat_id(ggml_backend_cuda_context & ctx, const ggml
         const int64_t ne10_padded = GGML_PAD(ne10, MATRIX_ROW_PADDING);
 
         ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool(), ne13*ne12*ne11*ne10_padded*sizeof(block_q8_1)/QK8_1);
-        quantize_row_q8_1_cuda((const float *) src1->data, src1_q8_1.get(), ne10,
+        quantize_row_q8_1_cuda(src1->data, GGML_TYPE_F32, src1_q8_1.get(), ne10,
             src1->nb[1]/ts1, src1->nb[2]/ts1, src1->nb[3]/ts1, ne10_padded, ne11, ne12, ne13, stream);
 
         const int64_t s11 = ne10_padded/QK8_1;
@@ -1113,6 +1113,7 @@ bool ggml_cuda_moe_direct_mul_mat_id(ggml_backend_cuda_context & ctx, const ggml
 
     ggml_tensor tmp_mm = *mm;
     tmp_mm.src[0] = &tmp0;
+    tmp_mm.src[3] = nullptr; // the caller applies the weight scale
     mul_mat_id(ctx, &tmp_mm);
 
     return true;

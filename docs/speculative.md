@@ -235,6 +235,20 @@ llama-server -m Qwen3-4B.gguf -md Qwen3-4B-DSpark.gguf \
 acceptance (from the draft's confidence head) falls below `P` (default 0 = disabled).
 Values above 0 require a draft with a confidence head.
 
+Inkling 2 ships its DSpark drafter as `mtp.safetensors` in the model directory. Export it from a local
+checkpoint with `--dspark`; the converter also reads the target's lm head and embedding norm from there:
+
+```bash
+python convert_hf_to_gguf.py /path/to/Inkling-2-Mini --dspark --outtype bf16 --outfile Inkling-2-Mini-DSpark.gguf
+
+llama-server -m Inkling-2-Mini.gguf -md Inkling-2-Mini-DSpark.gguf \
+    --spec-type draft-dspark --spec-draft-n-max 3 -fa on --jinja
+```
+
+The Inkling 2 drafter supports `--spec-draft-sampling probabilistic`:
+at a positive request temperature, each drawn token conditions the next one, and the target verifies the draft by
+rejection sampling.
+
 Currently only drafts with a Qwen3 backbone are supported; support for other backbones
 (e.g. Gemma4) is planned.
 
@@ -242,10 +256,10 @@ DSpark drafts exported in the [speculators](https://github.com/vllm-project/spec
 (for example [`RedHatAI/gemma-4-31B-it-speculator.dspark`](https://huggingface.co/RedHatAI/gemma-4-31B-it-speculator.dspark))
 convert the same way.
 
-An Inkling2 target uses a draft with the `inkling2` architecture (`dspark-Inkling-2-Mini`). Put it on
-the GPU with `-ngld` (the draft runs on the CPU otherwise). Its acceptance falls along the block, so
-the depth adapts: it grows after a block fully accepts and shrinks when less than half of it does,
-with `--spec-draft-n-max` as the upper bound.
+An Inkling2 target also takes a draft of the earlier export (`dspark-Inkling-2-Mini`); the loader tells the two formats
+apart by the tensors of the file. Put it on the GPU with `-ngld` (the draft runs on the CPU otherwise). Its acceptance
+falls along the block, so the depth adapts: it grows after a block fully accepts and shrinks when less than half of it
+does, with `--spec-draft-n-max` as the upper bound.
 
 See:
 

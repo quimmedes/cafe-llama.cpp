@@ -114,6 +114,8 @@ colors:
   action-primary-hover: 'color-mix(in oklch, {colors.action-primary} 90%, transparent)'
   action-danger: '{colors.fill-danger}'
   action-danger-hover: 'color-mix(in oklch, {colors.action-danger} 90%, transparent)'
+  action-danger-secondary: 'color-mix(in oklch, {colors.fill-danger} 8%, transparent)'
+  action-danger-secondary-hover: 'color-mix(in oklch, {colors.fill-danger} 16%, transparent)'
   action-quiet: 'oklch(0.97 0 0 / 0.3)'
   action-quiet-hover: '{colors.neutral-100}'
   action-ghost-hover: 'oklch(0.556 0 0 / 0.1)'
@@ -165,6 +167,8 @@ colors:
   action-primary-hover-dark: 'color-mix(in oklch, {colors.action-primary-dark} 90%, transparent)'
   action-danger-dark: 'color-mix(in oklch, {colors.fill-danger-dark} 58%, transparent)'
   action-danger-hover-dark: 'color-mix(in oklch, {colors.fill-danger-dark} 68%, transparent)'
+  action-danger-secondary-dark: 'color-mix(in oklch, {colors.fill-danger-dark} 12%, transparent)'
+  action-danger-secondary-hover-dark: 'color-mix(in oklch, {colors.fill-danger-dark} 22%, transparent)'
   action-quiet-dark: 'oklch(0.708 0 0 / 0.15)'
   action-quiet-hover-dark: 'oklch(0.708 0 0 / 0.25)'
   action-ghost-hover-dark: 'oklch(0.708 0 0 / 0.1)'
@@ -715,6 +719,9 @@ here; if something really is missing, add it here first.
 - **Sizes:** Tailwind's 4px spacing scale. Icons are Lucide, `size-icon-md` (16px), or
   `size-icon-sm` (14px) in compact controls. Controls are `h-control-sm`, `h-control-md` or
   `h-control-lg` (32, 36, 40px).
+- **Sharing:** anything that shares out of the app (an action, a button, a dialog title) uses
+  one icon, Lucide's `Share`: a box with an arrow leaving it (`SHARE_ICON`). Never `Share2`,
+  the three joined dots.
 - **Surfaces:** one surface utility per element (`card-surface`, `matte-float`, `matte-key`,
   `matte-well`), never raw `shadow-*`, `border-*` and `backdrop-blur-*` combinations.
 - **Tokens:** read a semantic token directly. A component token is only for a value the
@@ -1097,6 +1104,16 @@ screens. Status lamps, avatars and the round icon buttons in the chat form are f
   shade, which makes a field. Unlike the other `matte-glass` surfaces it does not blur: it
   already sits on glass, and a second backdrop blur re-paints the panel's fill behind it and
   turns the group visibly lighter, whatever its own fill.
+- **Inset lists:** a phone's sheets (settings, add to chat, the model picker) list their
+  options the native way. `inset-list` is an inset group of rows, `inset-list-row` a row a
+  finger tall (3rem) that is tappable as a whole, and `inset-list-row-body` its label and value,
+  whose top border is the divider: it starts at the label, past the row's icon, and the first
+  row has none. `inset-list-title` sits above a group and `inset-list-caption` below it. Inside
+  a drawer the groups take `--sheet-group-radius` (1.25rem, the chat form's single-row radius) in place of the card radius, to sit
+  with the sheet's own 2.5rem corners. A sheet's close or back key is `sheet-key`, a round key
+  1rem from the top and from the side, with the title centered on its middle. Build them with Llama UI's
+  `InsetList`, `InsetListRow`, `InsetListSplitRow`, `SheetHeader` and `SheetPages`
+  (`@ggml-org/llama-ui/app/sheets`) rather than with the utilities by hand.
 - **Selected rows:** `selected-row-surface` marks the row a sidebar list is on: a
   conversation, a project or a top action, on desktop and on a phone. It is a 5% tint of the
   text colour, under hover's 10%, with the inset group's edge and shade, so the selected row

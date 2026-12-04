@@ -12,6 +12,7 @@ layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
 
 layout (binding = 0) readonly buffer A {A_TYPE data_a[];};
 layout (binding = 1) writeonly buffer D {D_TYPE data_b[];};
+layout (binding = 2) readonly buffer R {int data_rows[];};
 
 shared float sh_x[128];
 
@@ -23,25 +24,38 @@ void main() {
     }
     const uint e0 = base + lid;
 
+    // A nonzero stride_b is the size of the shared cache for row-list gathers.
+    uint s0 = e0;
+    bool oob = false;
+    if (p.stride_b != 0u) {
+        const uint cell = p.M * p.K;
+        const uint row  = uint(data_rows[e0 / cell]);
+        oob = row >= p.stride_b;
+        s0  = oob ? 0u : row * cell + e0 % cell;
+    }
+
     // codebook value in the rotated domain
 #if defined(DATA_A_TURBO4_0)
-    const uint blk = e0 / 128u;
-    const uint e   = e0 % 128u;
+    const uint blk = s0 / 128u;
+    const uint e   = s0 % 128u;
     const uint byte = uint(data_a[blk].qs[e / 2u]);
     const uint idx = ((e & 1u) != 0u) ? (byte >> 4u) : (byte & 0xFu);
     sh_x[lid] = float(data_a[blk].norm) * k_turbo_centroids_4bit[idx];
 #elif defined(DATA_A_TURBO3_0)
-    const uint blk = e0 / 32u;
-    const uint e   = e0 % 32u;
+    const uint blk = s0 / 32u;
+    const uint e   = s0 % 32u;
     const uint low2 = (uint(data_a[blk].qs[e / 4u]) >> (2u * (e % 4u))) & 0x3u;
     const uint hi1  = (uint(data_a[blk].signs[e / 8u]) >> (e % 8u)) & 0x1u;
     sh_x[lid] = float(data_a[blk].norm) * k_turbo_centroids_3bit[low2 | (hi1 << 2u)];
 #else
-    const uint blk = e0 / 32u;
-    const uint e   = e0 % 32u;
+    const uint blk = s0 / 32u;
+    const uint e   = s0 % 32u;
     const uint idx = (uint(data_a[blk].qs[e / 4u]) >> (2u * (e % 4u))) & 0x3u;
     sh_x[lid] = float(data_a[blk].norm) * k_turbo_centroids_2bit[idx];
 #endif
+    if (oob) {
+        sh_x[lid] = 0.0;
+    }
     barrier();
 
     // inverse FWHT: signs2 -> FWHT -> signs1

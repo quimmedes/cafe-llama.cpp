@@ -305,11 +305,11 @@ llama_model_eagle3::graph<false>::graph(const llm_graph_params & params) : llm_g
 
         if (inp_attn_iswa) {
             cur = build_attn(inp_attn_iswa,
-                    model.layers[il].wo, NULL, nullptr,
+                    model.layers[il].wo, NULL,
                     Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
         } else {
             cur = build_attn(inp_attn,
-                    model.layers[il].wo, NULL, nullptr,
+                    model.layers[il].wo, NULL,
                     Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
         }
 
@@ -324,9 +324,9 @@ llama_model_eagle3::graph<false>::graph(const llm_graph_params & params) : llm_g
         cb(cur, "post_attn_norm", il);
 
         cur = build_ffn(cur,
-                model.layers[il].ffn_up,   NULL, NULL,
-                model.layers[il].ffn_gate, NULL, NULL,
-                model.layers[il].ffn_down, NULL, NULL,
+                model.layers[il].ffn_up,   NULL,
+                model.layers[il].ffn_gate, NULL,
+                model.layers[il].ffn_down, NULL,
                 NULL,
                 LLM_FFN_SILU, LLM_FFN_PAR, il);
         cb(cur, "ffn_out", il);
