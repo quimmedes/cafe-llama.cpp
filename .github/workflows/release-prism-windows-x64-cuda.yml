@@ -1,0 +1,32 @@
+name: Release (Prism) Windows x64 CUDA
+
+on:
+  workflow_dispatch: # allows manual triggering
+    inputs:
+      create_release:
+        description: 'Create new release'
+        required: true
+        type: boolean
+  push:
+    tags:
+      - '*'
+      - '!b*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    permissions:
+      contents: write # the release job uploads the assets
+    uses: ./.github/workflows/release-prism.yml
+    with:
+      target: windows-cuda
+      create_release: ${{ github.event_name == 'push' || inputs.create_release == true }}
+      # CTK >= 13.5 bundles CCCL >= 3.5; omit GGML_CUDA_CCCL_VERSION for those versions
+      matrix: >-
+        [
+          {"cuda": "12.4", "arch": "x64", "defines": "-DGGML_CUDA_CCCL_VERSION=v3.4.3"},
+          {"cuda": "13.5", "arch": "x64", "defines": ""}
+        ]

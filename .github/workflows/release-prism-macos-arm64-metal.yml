@@ -1,0 +1,31 @@
+name: Release (Prism) macOS arm64 Metal
+
+on:
+  workflow_dispatch: # allows manual triggering
+    inputs:
+      create_release:
+        description: 'Create new release'
+        required: true
+        type: boolean
+  push:
+    tags:
+      - '*'
+      - '!b*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    permissions:
+      contents: write # the release job uploads the assets
+    uses: ./.github/workflows/release-prism.yml
+    with:
+      target: macOS-cpu
+      create_release: ${{ github.event_name == 'push' || inputs.create_release == true }}
+      matrix: >-
+        [
+          {"build": "arm64", "arch": "arm64", "os": "macos-26", "defines": "-DGGML_METAL_USE_BF16=ON -DGGML_METAL_EMBED_LIBRARY=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0"},
+          {"build": "arm64-kleidiai", "arch": "arm64", "os": "macos-26", "defines": "-DGGML_METAL_USE_BF16=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_CPU_KLEIDIAI=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0"}
+        ]

@@ -1,0 +1,30 @@
+name: Release (Prism) Linux arm64 CPU
+
+on:
+  workflow_dispatch: # allows manual triggering
+    inputs:
+      create_release:
+        description: 'Create new release'
+        required: true
+        type: boolean
+  push:
+    tags:
+      - '*'
+      - '!b*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    permissions:
+      contents: write # the release job uploads the assets
+    uses: ./.github/workflows/release-prism.yml
+    with:
+      target: ubuntu-cpu
+      create_release: ${{ github.event_name == 'push' || inputs.create_release == true }}
+      matrix: >-
+        [
+          {"build": "arm64", "os": "ubuntu-24.04-arm"}
+        ]
