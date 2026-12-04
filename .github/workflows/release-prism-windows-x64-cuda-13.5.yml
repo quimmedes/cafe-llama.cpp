@@ -1,4 +1,4 @@
-name: Release (Prism) Windows x64 CUDA
+name: Release (Prism) Windows x64 CUDA 13.5
 
 on:
   workflow_dispatch: # allows manual triggering
@@ -27,6 +27,5 @@ jobs:
       # CTK >= 13.5 bundles CCCL >= 3.5; omit GGML_CUDA_CCCL_VERSION for those versions
       matrix: >-
         [
-          {"cuda": "12.4", "arch": "x64", "defines": "-DGGML_CUDA_CCCL_VERSION=v3.4.3"},
           {"cuda": "13.5", "arch": "x64", "defines": ""}
         ]
