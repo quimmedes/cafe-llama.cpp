@@ -1,6 +1,12 @@
 #pragma once
 
-#include "common.cuh"
+#include "common-arch.cuh"
+#include "common-context.cuh"
+#include "common-fastdiv.cuh"
+#include "common-float.cuh"
+#include "common-launch.cuh"
+#include "common-math.cuh"
+#include "common-reduce.cuh"
 
 // MoE experts in pinned host memory (CUDA_Host), computed on the GPU.
 // Each expert tensor gets a device table of per-expert base pointers: a VRAM slot when the expert is cached,

@@ -117,7 +117,7 @@ enum llm_type {
     LLM_TYPE_10B_128x3_66B,
     LLM_TYPE_57B_A14B,
     LLM_TYPE_816B_A42B,
-    LLM_TYPE_78B_A3_5B,  // Kolibri1
+    LLM_TYPE_78B_A3_5B,  // Bienenelfe1
     LLM_TYPE_17B_16E, // llama4 Scout
     LLM_TYPE_17B_128E, // llama4 Maverick
     LLM_TYPE_A13B,
@@ -296,6 +296,8 @@ struct llama_layer {
     struct ggml_tensor * attn_post_norm  = nullptr;
     struct ggml_tensor * ffn_sub_norm    = nullptr;
     struct ggml_tensor * attn_norm_cross = nullptr;
+    struct ggml_tensor * attn_q_norm_cross = nullptr;
+    struct ggml_tensor * attn_k_norm_cross = nullptr;
     struct ggml_tensor * attn_norm_enc   = nullptr;
     struct ggml_tensor * ssm_norm        = nullptr;
     struct ggml_tensor * ssm_dt_norm     = nullptr;
@@ -645,6 +647,7 @@ struct llama_layer {
 
     // metis16 per-pass hyper-connection mixes, attention pass LoRA, expert route embeddings
     struct ggml_tensor * hc_attn_mix         = nullptr;
+    struct ggml_tensor * hc_moe_read         = nullptr;
     struct ggml_tensor * hc_attn_read        = nullptr;
     struct ggml_tensor * hc_attn_write       = nullptr;
     struct ggml_tensor * hc_ffn_mix          = nullptr;
@@ -849,6 +852,9 @@ struct llama_model {
     std::vector<std::string> classifier_labels;
     std::vector<std::string> decision_labels;
 
+    // "<arch>.decision.calibration.<name>" -> raw, calibrated, raw, calibrated, ...
+    std::map<std::string, std::vector<float>> decision_calibration;
+
     // deepseek41 Engram: token id -> id of its normalized form, hashed into the n-grams
     std::vector<int32_t> engram_token_map;
     // hy_v4_flash Engram: n_modules*ngram_size hash multipliers, more than hparams.ple_layer_multipliers holds
@@ -905,6 +911,7 @@ struct llama_model {
 
     // DeepSeek-V4
     struct ggml_tensor * hc_head_fn    = nullptr;
+    struct ggml_tensor * hc_head_read  = nullptr;
     struct ggml_tensor * hc_head_base  = nullptr;
     struct ggml_tensor * hc_head_scale = nullptr;
 
@@ -937,12 +944,13 @@ struct llama_model {
 
     // eagle3 / dflash feature fusion layer
     struct ggml_tensor * fc   = nullptr;
-    struct ggml_tensor * fc_norm[3] = { nullptr, nullptr, nullptr }; // eagle4
+    struct ggml_tensor * fc_norm_aux[3] = { nullptr, nullptr, nullptr }; // eagle4
     struct ggml_tensor * efficient_lm_head      = nullptr; // eagle4 low-rank candidate head [rank, n_vocab]
     struct ggml_tensor * efficient_lm_head_down = nullptr; // eagle4 candidate head projection [n_embd, rank]
     struct ggml_tensor * d2t = nullptr;  // draft to target vocabulary mapping
 
     // dspark
+    struct ggml_tensor * fc_norm = nullptr;
     struct ggml_tensor * dspark_markov_w1   = nullptr;
     struct ggml_tensor * dspark_markov_w2   = nullptr;
     struct ggml_tensor * dspark_conf_proj   = nullptr;
@@ -1046,6 +1054,14 @@ struct llama_model {
     // list of devices used in this model
     std::vector<llama_device> devices;
 
+    // the model files memory mapped in host memory
+    struct mapping {
+        std::string  path;
+        const void * addr;
+        size_t       size;
+    };
+    std::vector<mapping> get_mappings() const;
+
     // for quantize-stats only
     std::vector<std::pair<std::string, struct ggml_tensor *>> tensors_by_name;
 
@@ -1081,9 +1097,14 @@ struct llama_model {
 
     uint32_t n_gpu_layers() const;
     llama_split_mode split_mode() const;
+    llama_load_mode  load_mode()  const;
     bool no_alloc() const;
+    bool no_host()  const;
 
     std::map<ggml_backend_buffer_type_t, size_t> memory_breakdown() const;
+
+    // part of the host memory in memory_breakdown that is read on demand from the mapped file, whatever the load mode
+    size_t lazy_size() const;
 
     // total number of parameters in the model
     uint64_t n_elements() const;
@@ -1114,7 +1135,22 @@ struct llama_model {
 
     ggml_tensor * get_rope_factors(const llama_cparams & cparams, int il) const;
 
-    llama_memory_i * create_memory(const llama_memory_params & params, const llama_cparams & cparams) const;
+    // the memory of a context, nullptr when the model keeps nothing between batches
+    // the default is a recurrent, hybrid or attention memory, with the layers from get_memory_layers()
+    virtual llama_memory_i * create_memory(const llama_memory_params & params, const llama_cparams & cparams) const;
+
+    // the layers kept by each part of the default memory
+    struct memory_layers {
+        llama_memory_i::layer_filter_cb attn;  // attention KV cache
+        llama_memory_i::layer_filter_cb recr;  // recurrent state of hybrid models
+        llama_memory_i::layer_filter_cb idx;   // indexer key cache of hybrid models, with use_idx
+        llama_memory_i::layer_reuse_cb  reuse; // layers that read the KV cache of another layer
+        llama_memory_i::layer_share_cb  share; // layers that read the KV cache of cparams.ctx_other
+
+        bool use_idx = false; // hybrid models: llama_memory_hybrid_idx, also when idx is null
+    };
+
+    virtual memory_layers get_memory_layers(const llama_memory_params & params, const llama_cparams & cparams) const;
 
     // graph size budget: max graph nodes per model tensor
     virtual uint32_t graph_nodes_per_tensor() const { return 8; }
@@ -1145,6 +1181,12 @@ struct llama_model {
     virtual void post_arch_tensors(llama_model_loader &) {}
 
 protected:
+    // attention KV cache of the default memory, with SWA when the model uses it
+    llama_memory_i * create_memory_attn(const llama_memory_params & params, const llama_cparams & cparams, const memory_layers & layers) const;
+
+    // attention and recurrent layers of the trunk of a hybrid model, without the NextN block
+    memory_layers get_memory_layers_trunk() const;
+
     llama_model_params params;
 
     struct impl;

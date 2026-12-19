@@ -1,4 +1,11 @@
-#include "common.cuh"
+#pragma once
+#include "common-arch.cuh"
+#include "common-context.cuh"
+#include "common-fastdiv.cuh"
+#include "common-float.cuh"
+#include "common-launch.cuh"
+#include "common-math.cuh"
+#include "common-reduce.cuh"
 
 // one token through the NVFP4 experts of mm (MUL_MAT_ID), with float activations (no q8_1 copy):
 // dst[r, slot] = scale[e]*sum_k w[e][r][k]*x[slot][k], e = ids[slot], scale optional (one value per expert)

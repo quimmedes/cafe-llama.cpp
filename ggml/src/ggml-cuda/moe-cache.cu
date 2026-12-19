@@ -17,7 +17,13 @@ void ggml_moe_cache_register(const void * owner) {
 
 #else
 
-#include "common.cuh"
+#include "common-arch.cuh"
+#include "common-context.cuh"
+#include "common-fastdiv.cuh"
+#include "common-float.cuh"
+#include "common-launch.cuh"
+#include "common-math.cuh"
+#include "common-reduce.cuh"
 #include "mmvq.cuh"
 #include "quantize.cuh"
 #include "ggml-backend-impl.h"

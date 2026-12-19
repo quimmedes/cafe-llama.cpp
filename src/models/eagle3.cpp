@@ -80,7 +80,7 @@ void llama_model_eagle3::load_arch_tensors(llama_model_loader &) {
     if (hparams.fc_norm) {
         const int64_t n_embd_tgt = n_embd_inp / 3;
         for (int i = 0; i < 3; ++i) {
-            fc_norm[i] = create_tensor(tn(LLM_TENSOR_FC_NORM, "weight", i), {n_embd_tgt}, 0);
+            fc_norm_aux[i] = create_tensor(tn(LLM_TENSOR_FC_NORM_AUX, "weight", i), {n_embd_tgt}, 0);
         }
     }
 
@@ -177,7 +177,7 @@ llama_model_eagle3::graph<true>::graph(const llm_graph_params & params) : llm_gr
         for (int k = 0; k < 3; ++k) {
             ggml_tensor * chunk = ggml_view_2d(ctx0, cur, n_embd_tgt, n_tokens, cur->nb[1],
                     (size_t) k * n_embd_tgt * sizeof(float));
-            normed[k] = build_norm(chunk, model.fc_norm[k], NULL, LLM_NORM_RMS, -1);
+            normed[k] = build_norm(chunk, model.fc_norm_aux[k], NULL, LLM_NORM_RMS, -1);
             cb(normed[k], "fc_norm", k);
         }
         cur = ggml_concat(ctx0, ggml_concat(ctx0, normed[0], normed[1], 0), normed[2], 0);

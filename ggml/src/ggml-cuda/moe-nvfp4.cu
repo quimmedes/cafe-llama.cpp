@@ -63,6 +63,15 @@ k_nvfp4_moe_vec(const char * __restrict__ w, const size_t nb01, const size_t nb0
     ggml_cuda_pdl_sync();
 
     const int e = ids[slot];
+    if (e < 0) {
+        // a negative id skips the expert, its rows of the result are zero
+        const int r_beg = blockIdx.x*NVFP4_MOE_GROUPS*NVFP4_MOE_WARPS*NVFP4_MOE_ROWS;
+        const int r_end = min(r_beg + NVFP4_MOE_GROUPS*NVFP4_MOE_WARPS*NVFP4_MOE_ROWS, n_out);
+        for (int r = r_beg + threadIdx.x; r < r_end; r += blockDim.x) {
+            dst[slot*dst_stride + r] = 0.0f;
+        }
+        return;
+    }
     const float * xs = x + slot*x_stride;
     const float   sc = scale ? scale[e] : 1.0f;
     __syncthreads();
@@ -163,6 +172,13 @@ k_nvfp4_moe_mma(const char * __restrict__ w, const size_t nb01, const size_t nb0
     ggml_cuda_pdl_sync();
 
     const int    e  = ids[slot];
+    if (e < 0) {
+        // a negative id skips the expert, its rows of the result are zero
+        if (threadIdx.x < (glu ? 8 : 16)) {
+            dst[slot*dst_stride + blockIdx.x*(glu ? 8 : 16) + threadIdx.x] = 0.0f;
+        }
+        return;
+    }
     const int    r  = blockIdx.x*(glu ? 8 : 16) + g;
     const char * a  = w + e*nb02 + r*nb01;
     const char * b  = glu ? a + n_ff*nb01 : a + 8*nb01;

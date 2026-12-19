@@ -341,7 +341,7 @@ class LlamaModel(TextModel):
                 return
             if name.startswith("fc_norm.") and name.endswith(".weight"):
                 idx = int(name.split(".")[1])
-                yield (self.format_tensor_name(gguf.MODEL_TENSOR.FC_NORM, idx), data_torch)
+                yield (self.format_tensor_name(gguf.MODEL_TENSOR.FC_NORM_AUX, idx), data_torch)
                 return
             if name.endswith(".hidden_norm.weight"):
                 yield (self.format_tensor_name(gguf.MODEL_TENSOR.ATTN_NORM_2, bid), data_torch)
